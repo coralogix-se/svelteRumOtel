@@ -31,6 +31,9 @@ usage() {
 	echo "  default: all — build+push backend, frontend, harness; rollout every app deployment."
 	echo "  ENV: REGISTRY NAMESPACE PLATFORM BUILDX_BUILDER (auto: desktop-linux if present, else default)"
 	echo "       SKIP_EKS_PUBLIC_URL_LOG=1 — skip NLB hostname poll and .logs/eks-frontend-public-urls.log append"
+	echo "       SKIP_AI_CENTER_POLICY_SYNC=1 — skip AI Center evaluation/policy sync"
+	echo "       CORALOGIX_AI_CENTER_API_KEY_TEAM_A / _TEAM_B — Personal API keys for policy sync"
+	echo "       CX_PROFILE_TEAM_A / CX_PROFILE_TEAM_B — alternate cx profile names for policy sync"
 	exit "${1:-0}"
 }
 
@@ -152,6 +155,16 @@ if [[ "${SKIP_EKS_PUBLIC_URL_LOG:-}" != "1" ]]; then
 	log_frontend_public_urls
 else
 	echo "==> SKIP_EKS_PUBLIC_URL_LOG=1 — not polling LoadBalancer hostnames."
+fi
+
+if [[ "${SKIP_AI_CENTER_POLICY_SYNC:-}" != "1" ]]; then
+	echo "==> Sync AI Center evaluations / custom policies"
+	# --yes: deploy scripts are non-interactive; credentials come from env / secret-generator.env / prompt.
+	bash "$ROOT/scripts/sync-ai-center-policies.sh" --yes || {
+		echo "WARN: AI Center policy sync failed (workloads still deployed). Re-run: npm run deploy:eks:policies" >&2
+	}
+else
+	echo "==> SKIP_AI_CENTER_POLICY_SYNC=1 — not syncing AI Center policies."
 fi
 
 echo "==> Done."

@@ -112,6 +112,9 @@ class ChatContractTests(unittest.TestCase):
             [{"role": "user", "content": "Earlier question"}],
             api_key="test-gemini-key",
             is_harness=True,
+            user_id=None,
+            conversation_id=None,
+            demo_insights=[],
         )
 
 

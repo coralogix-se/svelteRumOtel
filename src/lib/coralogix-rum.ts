@@ -27,9 +27,12 @@ export type RumUserContext = {
 /** Must match `@coralogix/browser` `CoralogixDomainsApiUrlMap` keys used in this app. */
 export type CoralogixRumDomain = 'US2' | 'EU1';
 
-/** Hosted worker bundles pako; inline blob workers rely on CDN importScripts (often blocked in headless). */
-const CORALOGIX_RUM_WORKER_URL =
-	'https://cdn.rum-ingress-coralogix.com/coralogix/browser/latest/worker.min.js';
+/**
+ * Self-hosted session-recording worker (static/rum/).
+ * Coralogix CDN only publishes worker under …/browser/latest/ (no versioned path),
+ * so we pin worker + pako under /rum/ alongside @coralogix/browser in package.json.
+ */
+const CORALOGIX_RUM_WORKER_URL = '/rum/worker.min.js';
 
 /** Set when SDK marks session_context.hasRecording on an outbound RUM event (harness poll). */
 let rumSessionHasRecording = false;
@@ -50,17 +53,17 @@ function toSdkUserContext(userContext?: RumUserContext): SdkUserContext {
 	};
 }
 
-function enrichSessionContext(event: {
-	session_context?: {
-		user_id?: string;
-		user_name?: string;
-		user_email?: string;
-		user_metadata?: Record<string, unknown>;
-		hasRecording?: boolean;
-	};
-}) {
+type RumSessionContextPatch = {
+	user_id?: string;
+	user_name?: string;
+	user_email?: string;
+	user_metadata?: Record<string, unknown>;
+	hasRecording?: boolean;
+};
+
+function enrichSessionContext(event: { session_context?: RumSessionContextPatch | null }) {
 	if (!activeSdkUserContext || !event?.session_context) return;
-	const sc = event.session_context;
+	const sc = event.session_context as RumSessionContextPatch;
 	if (!sc.user_id) sc.user_id = activeSdkUserContext.user_id;
 	if (!sc.user_name) sc.user_name = activeSdkUserContext.user_name;
 	if (!sc.user_email && activeSdkUserContext.user_email) {
@@ -74,7 +77,7 @@ function enrichSessionContext(event: {
 	}
 }
 
-function markRumSessionRecording(event: { session_context?: { hasRecording?: boolean } }) {
+function markRumSessionRecording(event: { session_context?: RumSessionContextPatch | null }) {
 	if (event?.session_context?.hasRecording === true) {
 		rumSessionHasRecording = true;
 	}
@@ -84,8 +87,9 @@ function markRumSessionRecording(event: { session_context?: { hasRecording?: boo
 function installSessionRecordingFetchHook() {
 	if (typeof window === 'undefined') return;
 	const marker = '__svelteRumRecordingFetchHook';
-	if ((window as Window & { [key: string]: unknown })[marker]) return;
-	(window as Window & { [key: string]: unknown })[marker] = true;
+	const win = window as unknown as Window & { [key: string]: unknown };
+	if (win[marker]) return;
+	win[marker] = true;
 
 	const nativeFetch = window.fetch.bind(window);
 	window.fetch = async (...args: Parameters<typeof fetch>) => {
@@ -133,6 +137,16 @@ function scheduleRumSessionRecordingKickoff() {
 	for (const delayMs of [500, 1500, 3000]) {
 		setTimeout(kickRumSessionRecording, delayMs);
 	}
+}
+
+export function getActiveRumUserContext(): RumUserContext | null {
+	if (!activeSdkUserContext) return null;
+	return {
+		userId: activeSdkUserContext.user_id,
+		userName: activeSdkUserContext.user_name,
+		userEmail: activeSdkUserContext.user_email,
+		userMetadata: activeSdkUserContext.user_metadata
+	};
 }
 
 function applySdkUserContext(context: SdkUserContext) {
@@ -274,8 +288,8 @@ export async function initCoralogixRum(
 			}
 		},
 		beforeSend: (event) => {
-			enrichSessionContext(event);
-			markRumSessionRecording(event);
+			enrichSessionContext(event as { session_context?: RumSessionContextPatch | null });
+			markRumSessionRecording(event as { session_context?: RumSessionContextPatch | null });
 			return event;
 		}
 	});

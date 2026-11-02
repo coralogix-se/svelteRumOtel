@@ -63,6 +63,29 @@ from opentelemetry.sdk.resources import SERVICE_NAME, Resource
 from opentelemetry.sdk.trace import SpanLimits, TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor
 
+from demo_insights import (
+    FLAG_LONG_CONVERSATIONS,
+    insight_enabled,
+    normalize_demo_insight_flags,
+)
+from genai_span_exporter import EnrichingSpanExporter
+from genai_telemetry import (
+    GenAiUserSpanProcessor,
+    clear_request_conversation_id,
+    clear_request_demo_insights,
+    clear_request_genai_user,
+    extract_conversation_id_from_headers,
+    extract_user_id_from_headers,
+    reset_request_conversation_id,
+    reset_request_demo_insights,
+    reset_request_genai_user,
+    set_request_conversation_id,
+    set_request_demo_insights,
+    set_request_genai_user,
+    stamp_genai_conversation,
+    stamp_genai_user,
+)
+
 _otel_export_enabled = not _otel_sdk_disabled
 if _otel_export_enabled:
     _grpc_endpoint = (
@@ -90,9 +113,12 @@ if _otel_export_enabled:
         }
     )
     _tracer_provider = TracerProvider(resource=_resource, span_limits=_span_limits)
+    _tracer_provider.add_span_processor(GenAiUserSpanProcessor())
     _tracer_provider.add_span_processor(
         BatchSpanProcessor(
-            OTLPSpanExporter(endpoint=_grpc_endpoint, insecure=_insecure)
+            EnrichingSpanExporter(
+                OTLPSpanExporter(endpoint=_grpc_endpoint, insecure=_insecure)
+            )
         )
     )
     trace.set_tracer_provider(_tracer_provider)
@@ -465,6 +491,11 @@ class ChatRequest(BaseModel):
     force_chat_error: bool | None = None
     # Optional: pii | injection | toxicity | toxicity_response (same as ?force_guardrail_demo=)
     force_guardrail_demo: str | None = None
+    user_id: str | None = None
+    # Stable id for AI Center longConversations (used when that demo insight is enabled).
+    conversation_id: str | None = None
+    # Optional per-request insight demos: large_prompts | long_conversations | truncated_responses
+    demo_insights: list[str] | None = None
 
 
 # Optional dev/RUM probes: only when ?force_chat_error=1 or JSON force_chat_error=true (no random rate).
@@ -500,11 +531,50 @@ app.add_middleware(
 )
 
 
+@app.middleware("http")
+async def _clear_genai_request_context(request: Request, call_next):
+    user_token = reset_request_genai_user()
+    conv_token = reset_request_conversation_id()
+    demo_token = reset_request_demo_insights()
+    try:
+        return await call_next(request)
+    finally:
+        clear_request_demo_insights(demo_token)
+        clear_request_conversation_id(conv_token)
+        clear_request_genai_user(user_token)
+
+
 @app.post("/api/chat", response_model=ChatResponse)
 async def chat(http_request: Request, body: ChatRequest):
     request_span = trace.get_current_span()
     ua = http_request.headers.get("user-agent") or ""
     is_harness = "test_harness" in ua.lower()
+    user_id = (
+        extract_user_id_from_headers(http_request.headers)
+        or (body.user_id.strip() if body.user_id else None)
+    )
+    query_demo = http_request.query_params.get("demo_insights")
+    request_demo_flags = normalize_demo_insight_flags(
+        [
+            *(body.demo_insights or []),
+            *([p.strip() for p in query_demo.split(",")] if query_demo else []),
+        ]
+    )
+    set_request_demo_insights(tuple(request_demo_flags))
+    set_request_genai_user(user_id)
+    if user_id:
+        stamp_genai_user(request_span, user_id)
+
+    conversation_id = None
+    if insight_enabled(FLAG_LONG_CONVERSATIONS, request_demo_flags):
+        conversation_id = (
+            extract_conversation_id_from_headers(http_request.headers)
+            or (body.conversation_id.strip() if body.conversation_id else None)
+        )
+        if conversation_id:
+            set_request_conversation_id(conversation_id)
+            stamp_genai_conversation(request_span, conversation_id)
+
     # Same question text here as in browser console.info('[svelteRum chat] user message') — compare counts
     logger.info(
         "Chat request received",
@@ -514,6 +584,9 @@ async def chat(http_request: Request, body: ChatRequest):
             "chat_message": body.message[:800],
             "user_agent_preview": ua[:200],
             "is_test_harness": is_harness,
+            "chat_user_id": user_id,
+            "chat_conversation_id": conversation_id,
+            "demo_insights": sorted(request_demo_flags),
         },
     )
     force = (
@@ -628,6 +701,9 @@ async def chat(http_request: Request, body: ChatRequest):
                     history,
                     api_key=api_key,
                     is_harness=is_harness,
+                    user_id=user_id,
+                    conversation_id=conversation_id,
+                    demo_insights=sorted(request_demo_flags),
                 )
                 if response_demo_override is not None:
                     text = response_demo_override
@@ -674,6 +750,9 @@ async def chat(http_request: Request, body: ChatRequest):
                 history,
                 api_key=api_key,
                 is_harness=is_harness,
+                user_id=user_id,
+                conversation_id=conversation_id,
+                demo_insights=sorted(request_demo_flags),
             )
             text = await _finalize_chat_message(
                 body.message,

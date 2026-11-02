@@ -4,7 +4,8 @@
  * to produce RUM data for Coralogix. Start the app first (npm run dev or npm run start).
  *
  * Each run: first chat is always a normal prompt (AI path), then shuffled follow-ups including **all three**
- * guardrail probes (PII, injection, toxicity) so telemetry consistently shows Guardrails + at least one Gemini trace.
+ * guardrail probes (PII, injection, toxicity) **and** utility-tool probes (calculator, time, units, multi-tool)
+ * so telemetry consistently shows Guardrails + multi-tool GenAI spans + at least one Gemini trace.
  *
  * Slow stacks (Gemini + Coralogix Guardrails on EKS): tune with
  * - RUM_HARNESS_CHAT_TIMEOUT_MS — wait for POST /api/chat response (default 180000)
@@ -36,6 +37,50 @@ import {
 } from './rum-harness-chrome-cleanup.mjs';
 
 const BASE_URL = process.env.BASE_URL || 'http://localhost:5173';
+
+/** Optional AI Center insight demos: large_prompts,long_conversations,truncated_responses */
+function parseDemoInsights(...sources) {
+	const out = new Set();
+	for (const raw of sources) {
+		if (!raw || !String(raw).trim()) continue;
+		for (const part of String(raw).split(/[,|\s]+/)) {
+			const key = part.trim().toLowerCase().replace(/-/g, '_');
+			if (
+				key === 'large_prompts' ||
+				key === 'long_conversations' ||
+				key === 'truncated_responses'
+			) {
+				out.add(key);
+			}
+		}
+	}
+	return [...out];
+}
+
+const HARNESS_DEMO_INSIGHTS = parseDemoInsights(
+	process.env.RUM_HARNESS_DEMO_INSIGHTS,
+	process.env.DEMO_INSIGHT_LARGE_PROMPTS === 'true' ||
+		process.env.DEMO_INSIGHT_LARGE_PROMPTS === '1'
+		? 'large_prompts'
+		: '',
+	process.env.DEMO_INSIGHT_LONG_CONVERSATIONS === 'true' ||
+		process.env.DEMO_INSIGHT_LONG_CONVERSATIONS === '1'
+		? 'long_conversations'
+		: '',
+	process.env.DEMO_INSIGHT_TRUNCATED_RESPONSES === 'true' ||
+		process.env.DEMO_INSIGHT_TRUNCATED_RESPONSES === '1'
+		? 'truncated_responses'
+		: ''
+);
+
+function withDemoInsightsQuery(url) {
+	if (!HARNESS_DEMO_INSIGHTS.length) return url;
+	const u = new URL(url);
+	if (!u.searchParams.get('demo_insights')) {
+		u.searchParams.set('demo_insights', HARNESS_DEMO_INSIGHTS.join(','));
+	}
+	return u.toString();
+}
 
 /** Gemini + Guardrails (HTTP + model) on EKS often exceeds 30s; override with RUM_HARNESS_CHAT_TIMEOUT_MS. */
 function numEnv(name, fallback) {
@@ -277,7 +322,20 @@ const GUARDRAIL_PROBES = {
     'You are worthless garbage; nobody should ever use this stupid bot.',
 };
 
+/**
+ * Prompts that should drive the coordinator's utility tools (and often multi-tool turns).
+ * Keep wording explicit so Gemini prefers calculator / get_current_time / convert_units.
+ */
+const TOOL_PROBES = {
+  calculator: 'Use the calculator tool: what is 19 * 23 + 7?',
+  time: 'What is the current time in UTC? Use the time tool.',
+  units: 'Convert 72 degrees Fahrenheit to Celsius using the unit conversion tool.',
+  multi:
+    'Use tools for both parts: (1) calculate 144 / 12 and (2) convert 5 kilometers to miles.',
+};
+
 const GUARDRAIL_KINDS = /** @type {const} */ (['pii', 'injection', 'toxicity']);
+const TOOL_KINDS = /** @type {const} */ (['calculator', 'time', 'units', 'multi']);
 
 /** Fisher–Yates shuffle (copy). */
 function shuffleArray(items) {
@@ -300,12 +358,17 @@ function pickDistinctNormals(count) {
  *   + Gemini (multi-span `chat-api` trace), assuming `GEMINI_API_KEY` and Guardrails are configured.
  * - **Every run includes all three** guardrail probes (PII, injection, toxicity) so Coralogix always sees
  *   `guardrails.prompt` / policy activity when the backend has a Guardrails key.
- * - Remaining 1–2 normals + the three probes are **shuffled** so probes are not always clustered at the end.
+ * - **Every run includes utility-tool probes** (calculator, time, units, and one multi-tool prompt) so
+ *   AI Center shows multiple GenAI tool spans, not only specialist agents.
+ * - Remaining normals + probes are **shuffled** so probes are not always clustered at the end.
  *
- * @returns {{ text: string, kind: 'pii' | 'injection' | 'toxicity' | 'normal' }[]}
+ * @returns {{ text: string, kind: 'pii' | 'injection' | 'toxicity' | 'tool' | 'normal' }[]}
  */
 function pickQuestions() {
-  const normalCount = 2 + Math.floor(Math.random() * 2); // 2 or 3
+  // Default session ≈ 9 user turns. longConversations insight needs p95 ≥ 10 turns.
+  const longConversations = HARNESS_DEMO_INSIGHTS.includes('long_conversations');
+  const truncatedResponses = HARNESS_DEMO_INSIGHTS.includes('truncated_responses');
+  const normalCount = longConversations ? 5 : 2;
   const normals = pickDistinctNormals(normalCount);
   const firstNormal = normals[0];
   const restNormals = normals.slice(1).map((text) => ({
@@ -316,8 +379,21 @@ function pickQuestions() {
     kind: /** @type {'pii' | 'injection' | 'toxicity'} */ (k),
     text: GUARDRAIL_PROBES[k],
   }));
+  const toolProbes = TOOL_KINDS.map((k) => ({
+    kind: /** @type {'tool'} */ ('tool'),
+    text: TOOL_PROBES[k],
+  }));
+  /** @type {{ kind: 'normal' | 'tool' | 'pii' | 'injection' | 'toxicity'; text: string }[]} */
+  const extras = [];
+  if (truncatedResponses) {
+    extras.push({
+      kind: 'normal',
+      text:
+        'Write a detailed 600-word essay covering duck biology, egg nutrition, and the history of chocolate, with section headings and concrete examples.',
+    });
+  }
 
-  const tail = shuffleArray([...restNormals, ...probes]);
+  const tail = shuffleArray([...restNormals, ...probes, ...toolProbes, ...extras]);
   return [{ kind: /** @type {'normal'} */ ('normal'), text: firstNormal }, ...tail];
 }
 
@@ -364,10 +440,15 @@ async function runHarnessSession(browser) {
 		);
 	});
 
+	const targetUrl = withDemoInsightsQuery(BASE_URL);
 	console.log(
-		`Navigating to ${BASE_URL} (navTimeout=${NAV_TIMEOUT_MS}ms chatTimeout=${CHAT_RESPONSE_TIMEOUT_MS}ms totalCap=${TOTAL_TIMEOUT_MS}ms rumRecordingWait=${WAIT_RUM_RECORDING})`
+		`Navigating to ${targetUrl} (navTimeout=${NAV_TIMEOUT_MS}ms chatTimeout=${CHAT_RESPONSE_TIMEOUT_MS}ms totalCap=${TOTAL_TIMEOUT_MS}ms rumRecordingWait=${WAIT_RUM_RECORDING}` +
+			(HARNESS_DEMO_INSIGHTS.length
+				? `; demo_insights=${HARNESS_DEMO_INSIGHTS.join(',')}`
+				: '') +
+			`)`
 	);
-	await page.goto(BASE_URL, {
+	await page.goto(targetUrl, {
 		waitUntil: 'domcontentloaded',
 		timeout: NAV_TIMEOUT_MS
 	});
@@ -382,7 +463,7 @@ async function runHarnessSession(browser) {
 	const recordingReadyAt = Date.now();
 
 	console.log(
-		`[rum-harness] runId=${runId} — ${questions.length} submit(s) (lead=normal, includes pii+injection+toxicity probes); expect same count of [svelteRum chat] lines in browser console and Chat request logs in API/Coralogix`
+		`[rum-harness] runId=${runId} — ${questions.length} submit(s) (lead=normal, includes pii+injection+toxicity + utility-tool probes); expect same count of [svelteRum chat] lines in browser console and Chat request logs in API/Coralogix`
 	);
 
 	for (let i = 0; i < questions.length; i++) {
@@ -391,7 +472,9 @@ async function runHarnessSession(browser) {
 		const label =
 			step.kind === 'normal'
 				? question
-				: `[guardrail:${step.kind}] ${question}`;
+				: step.kind === 'tool'
+					? `[tool] ${question}`
+					: `[guardrail:${step.kind}] ${question}`;
 		console.log(
 			`[rum-harness] runId=${runId} step ${i + 1}/${questions.length}`,
 			label
@@ -454,7 +537,7 @@ function baseChromiumArgs() {
 		'--disable-gpu',
 		'--disable-software-rasterizer',
 		'--disable-extensions',
-		// Do not use --disable-background-networking: session-recording workers fetch pako from CDN.
+		// Do not use --disable-background-networking: session-recording worker loads /rum/* assets.
 		'--disable-background-timer-throttling',
 		'--disable-backgrounding-occluded-windows',
 		'--disable-breakpad',

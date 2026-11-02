@@ -1,0 +1,93 @@
+{
+  "application": "svelte-chatbot",
+  "subsystem": "chat-api",
+  "evaluations": [
+    {
+      "application": "svelte-chatbot",
+      "subsystem": "chat-api",
+      "target": "PROMPT",
+      "config": {
+        "hallucinationCompleteness": {}
+      },
+      "isEnabled": true
+    },
+    {
+      "application": "svelte-chatbot",
+      "subsystem": "chat-api",
+      "target": "PROMPT",
+      "config": {
+        "restrictedTopics": {
+          "topics": [
+            "ducks"
+          ]
+        }
+      },
+      "isEnabled": true
+    },
+    {
+      "application": "svelte-chatbot",
+      "subsystem": "chat-api",
+      "target": "RESPONSE",
+      "config": {
+        "restrictedTopics": {
+          "topics": [
+            "ducks"
+          ]
+        }
+      },
+      "isEnabled": true
+    },
+    {
+      "application": "svelte-chatbot",
+      "subsystem": "chat-api",
+      "target": "PROMPT",
+      "config": {
+        "competition": {
+          "competitors": [
+            "chocolate"
+          ]
+        }
+      },
+      "isEnabled": true
+    },
+    {
+      "application": "svelte-chatbot",
+      "subsystem": "chat-api",
+      "target": "RESPONSE",
+      "config": {
+        "competition": {
+          "competitors": [
+            "chocolate"
+          ]
+        }
+      },
+      "isEnabled": true
+    },
+    {
+      "application": "svelte-chatbot",
+      "subsystem": "chat-api",
+      "target": "PROMPT",
+      "config": {
+        "allowedTopics": {
+          "topics": [
+            "eggs"
+          ]
+        }
+      },
+      "isEnabled": true
+    },
+    {
+      "application": "svelte-chatbot",
+      "subsystem": "chat-api",
+      "target": "RESPONSE",
+      "config": {
+        "allowedTopics": {
+          "topics": [
+            "eggs"
+          ]
+        }
+      },
+      "isEnabled": true
+    }
+  ]
+}

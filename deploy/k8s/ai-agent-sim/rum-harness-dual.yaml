@@ -61,6 +61,9 @@ spec:
               value: "60000"
             - name: RUM_HARNESS_POST_QUESTIONS_DWELL_MS
               value: "10000"
+            # Drive AI Center insight demos (longer sessions + truncation essay). Backend flags must match.
+            - name: RUM_HARNESS_DEMO_INSIGHTS
+              value: "large_prompts,long_conversations"
           volumeMounts:
             - name: dshm
               mountPath: /dev/shm

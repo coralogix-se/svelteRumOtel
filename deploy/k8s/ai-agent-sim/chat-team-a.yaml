@@ -73,6 +73,15 @@ spec:
                   optional: true
             - name: GUARDRAILS_ENABLED
               value: "true"
+            # AI Center optimization-insight demos (largeSystemPrompt / longConversations / truncatedResponses).
+            # Set to "false" to disable individually. Per-request override: demo_insights / ?demo_insights=
+            - name: DEMO_INSIGHT_LARGE_PROMPTS
+              value: "true"
+            - name: DEMO_INSIGHT_LONG_CONVERSATIONS
+              value: "true"
+            # Off by default: 96-token cap raises MaxTokensReachedException on tool/long turns.
+            - name: DEMO_INSIGHT_TRUNCATED_RESPONSES
+              value: "false"
           readinessProbe:
             httpGet:
               path: /health

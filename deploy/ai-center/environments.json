@@ -1,0 +1,26 @@
+{
+  "environments": [
+    {
+      "id": "team-a-us2",
+      "label": "Team A (US2 / onlineboutique-dev)",
+      "region": "us2",
+      "application": "svelte-chatbot",
+      "subsystem": "chat-api",
+      "apiKeyEnv": "CORALOGIX_AI_CENTER_API_KEY_TEAM_A",
+      "apiKeySecretFileKey": "coralogix-ai-center-api-key-team-a",
+      "profileEnv": "CX_PROFILE_TEAM_A",
+      "defaultProfile": "default"
+    },
+    {
+      "id": "team-b-eu1",
+      "label": "Team B (EU1)",
+      "region": "eu1",
+      "application": "svelte-chatbot",
+      "subsystem": "chat-api",
+      "apiKeyEnv": "CORALOGIX_AI_CENTER_API_KEY_TEAM_B",
+      "apiKeySecretFileKey": "coralogix-ai-center-api-key-team-b",
+      "profileEnv": "CX_PROFILE_TEAM_B",
+      "defaultProfile": ""
+    }
+  ]
+}

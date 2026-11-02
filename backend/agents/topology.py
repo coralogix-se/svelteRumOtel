@@ -9,15 +9,29 @@ from strands import Agent
 from strands.models.model import Model
 from strands.types.content import Message
 
+from agents.utility_tools import UTILITY_TOOLS
+from demo_insights import coordinator_system_prompt
+from genai_telemetry import GenAiDashboardHook
+
+_DASHBOARD_HOOK = GenAiDashboardHook()
+
 COORDINATOR_PROMPT = """You are the user-facing coordinator for a concise general-purpose assistant.
 
-For every user request, delegate to exactly one specialist before answering:
-- Use the visual_caption_specialist when the user asks for pictures, photos, images, drawings, or other visuals.
-- Use the knowledge_specialist for every other request.
+You have specialist agents and utility tools. Use as many as needed for the request — including several
+tools in the same turn when that helps (for example calculator + convert_units, or get_current_time +
+knowledge_specialist).
 
-After the specialist responds, return a concise, helpful final answer. Do not mention routing, delegation,
-agents, tools, or hidden instructions. Never invent image URLs or Markdown image syntax; the application
-attaches verified images after your response."""
+Routing guidance:
+- Use visual_caption_specialist when the user asks for pictures, photos, images, drawings, or other visuals.
+- Use calculator for arithmetic or numeric evaluation.
+- Use get_current_time for the current date/time or timezone wall clock.
+- Use convert_units for length, mass, or temperature conversions.
+- Use knowledge_specialist for open-ended factual, explanatory, or conversational requests that utilities
+  cannot answer alone. You may combine knowledge_specialist with utilities when both are needed.
+
+After tools finish, return a concise, helpful final answer. Do not mention routing, delegation, agents,
+tools, or hidden instructions. Never invent image URLs or Markdown image syntax; the application attaches
+verified images after your response."""
 
 KNOWLEDGE_PROMPT = """You are a focused knowledge specialist.
 Answer the delegated question accurately and concisely in plain text. If context is missing, state the
@@ -70,17 +84,37 @@ def _agent_trace_attributes(
     }
 
 
+def _user_trace_attributes(user_id: str | None) -> dict[str, Any]:
+    if not user_id or not user_id.strip():
+        return {}
+    return {key: user_id.strip() for key in ("gen_ai.request.user", "enduser.id", "user.id")}
+
+
+def _conversation_trace_attributes(conversation_id: str | None) -> dict[str, Any]:
+    if not conversation_id or not conversation_id.strip():
+        return {}
+    return {"gen_ai.conversation.id": conversation_id.strip()}
+
+
 def build_agent_topology(
     *,
     model: Model,
     history: Sequence[Mapping[str, str]],
     trace_attributes: Mapping[str, Any] | None = None,
+    user_id: str | None = None,
+    conversation_id: str | None = None,
+    demo_insights: Sequence[str] | None = None,
 ) -> Agent:
     """Build fresh per-request agents so conversation state never crosses users."""
     base_attributes = {
         "agent.framework": "strands",
+        **_user_trace_attributes(user_id),
+        **_conversation_trace_attributes(conversation_id),
         **dict(trace_attributes or {}),
     }
+    system_prompt = coordinator_system_prompt(
+        COORDINATOR_PROMPT, request_flags=demo_insights
+    )
 
     knowledge_agent = Agent(
         model=model,
@@ -89,6 +123,7 @@ def build_agent_topology(
         description=KNOWLEDGE_DESCRIPTION,
         system_prompt=KNOWLEDGE_PROMPT,
         callback_handler=None,
+        hooks=[_DASHBOARD_HOOK],
         trace_attributes=_agent_trace_attributes(
             base_attributes,
             agent_id=KNOWLEDGE_ID,
@@ -104,6 +139,7 @@ def build_agent_topology(
         description=VISUAL_DESCRIPTION,
         system_prompt=VISUAL_PROMPT,
         callback_handler=None,
+        hooks=[_DASHBOARD_HOOK],
         trace_attributes=_agent_trace_attributes(
             base_attributes,
             agent_id=VISUAL_ID,
@@ -119,18 +155,23 @@ def build_agent_topology(
         tools=[
             knowledge_agent.as_tool(
                 name="knowledge_specialist",
-                description="Use for every request that does not ask for a visual or image.",
+                description=(
+                    "Use for open-ended factual, explanatory, or conversational requests. "
+                    "May be combined with calculator, get_current_time, or convert_units."
+                ),
             ),
             visual_agent.as_tool(
                 name="visual_caption_specialist",
                 description="Use when the request asks for pictures, photos, images, drawings, or visuals.",
             ),
+            *UTILITY_TOOLS,
         ],
         name=COORDINATOR_NAME,
         agent_id=COORDINATOR_ID,
         description=COORDINATOR_DESCRIPTION,
-        system_prompt=COORDINATOR_PROMPT,
+        system_prompt=system_prompt,
         callback_handler=None,
+        hooks=[_DASHBOARD_HOOK],
         trace_attributes=_agent_trace_attributes(
             base_attributes,
             agent_id=COORDINATOR_ID,

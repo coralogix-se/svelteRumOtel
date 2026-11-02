@@ -4,6 +4,7 @@
 	import type { PageData } from './$types';
 	import { randomUuidV4 } from '$lib/random-uuid-client';
 	import ChatMessageBody from '$lib/ChatMessageBody.svelte';
+	import { getActiveRumUserContext } from '$lib/coralogix-rum';
 
 	type ChatMsg = { id: string; role: 'user' | 'assistant'; content: string };
 
@@ -11,6 +12,50 @@
 
 	const STORAGE_MESSAGES = 'svelteRum:chatMessages';
 	const STORAGE_INPUT = 'svelteRum:chatInput';
+	const STORAGE_CONVERSATION = 'svelteRum:conversationId';
+
+	const DEMO_INSIGHT_FLAGS = new Set([
+		'large_prompts',
+		'long_conversations',
+		'truncated_responses'
+	]);
+
+	function parseDemoInsights(...sources: Array<string | null | undefined>): string[] {
+		const out = new Set<string>();
+		for (const raw of sources) {
+			if (!raw?.trim()) continue;
+			for (const part of raw.split(/[,|\s]+/)) {
+				const key = part.trim().toLowerCase().replace(/-/g, '_');
+				if (DEMO_INSIGHT_FLAGS.has(key)) out.add(key);
+			}
+		}
+		return [...out];
+	}
+
+	function getOrCreateConversationId(): string {
+		if (typeof sessionStorage === 'undefined') return randomUuidV4();
+		try {
+			const existing = sessionStorage.getItem(STORAGE_CONVERSATION)?.trim();
+			if (existing) return existing;
+			const id = randomUuidV4();
+			sessionStorage.setItem(STORAGE_CONVERSATION, id);
+			return id;
+		} catch {
+			return randomUuidV4();
+		}
+	}
+
+	function currentDemoInsights(): string[] {
+		const fromUrl =
+			typeof window !== 'undefined'
+				? new URLSearchParams(window.location.search).get('demo_insights')
+				: null;
+		return parseDemoInsights(
+			fromUrl,
+			import.meta.env.VITE_DEMO_INSIGHTS as string | undefined,
+			import.meta.env.PUBLIC_DEMO_INSIGHTS as string | undefined
+		);
+	}
 
 	function loadChatFromStorage(): { messages: ChatMsg[]; input: string } {
 		if (typeof sessionStorage === 'undefined') return { messages: [], input: '' };
@@ -137,22 +182,39 @@
 				? ''
 				: explicit || (import.meta.env.DEV ? '' : '');
 		try {
+			const rumUser = getActiveRumUserContext();
+			const userId: string =
+				rumUser?.userId?.trim() ||
+				(data as { rumUserContext?: { userId?: string } }).rumUserContext?.userId?.trim() ||
+				'';
+			const conversationId = getOrCreateConversationId();
+			const demoInsights = currentDemoInsights();
+			const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+			if (userId) headers['X-CX-User-Id'] = userId;
+			if (conversationId) headers['X-CX-Conversation-Id'] = conversationId;
 			const res = await fetch(`${apiBase}/api/chat`, {
 				method: 'POST',
-				headers: { 'Content-Type': 'application/json' },
+				headers,
 				body: JSON.stringify({
 					message: text,
-					history: messages.slice(0, -1)
+					history: messages.slice(0, -1),
+					...(userId ? { user_id: userId } : {}),
+					...(conversationId ? { conversation_id: conversationId } : {}),
+					...(demoInsights.length ? { demo_insights: demoInsights } : {})
 				})
 			});
-			const data = await res.json();
+			const payload = (await res.json()) as {
+				message?: string;
+				detail?: unknown;
+				error?: unknown;
+			};
 
 			if (!res.ok) {
 				const detail =
-					typeof data.detail === 'string'
-						? data.detail
-						: data.error != null
-							? String(data.error)
+					typeof payload.detail === 'string'
+						? payload.detail
+						: payload.error != null
+							? String(payload.error)
 							: 'Unknown error';
 				messages = [
 					...messages,
@@ -160,7 +222,10 @@
 				];
 				return;
 			}
-			messages = [...messages, { id: randomUuidV4(), role: 'assistant', content: data.message }];
+			messages = [
+				...messages,
+				{ id: randomUuidV4(), role: 'assistant', content: payload.message ?? '' }
+			];
 		} catch (e) {
 			messages = [
 				...messages,
