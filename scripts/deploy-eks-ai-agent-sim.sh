@@ -22,6 +22,34 @@ fi
 # Manifests + Secret (from secret-generator.env via kustomize); restart collector so new OTLP keys load.
 echo "==> kubectl apply -k deploy/k8s/ai-agent-sim/"
 kubectl apply -k deploy/k8s/ai-agent-sim/
+
+# Permanent HTTPS chat URLs (CloudFront on onlineboutique-dev.net) — ONLY the default
+# coralogixDemo cluster. Other contexts (NvidaAITest, etc.) keep raw NLB http:// URLs.
+# Force on/off: USE_PERMANENT_CHAT_DNS=1|0
+apply_permanent_chat_dns_urls() {
+	local ctx use_dns
+	ctx="$(kubectl config current-context 2>/dev/null || true)"
+	use_dns="${USE_PERMANENT_CHAT_DNS:-}"
+	if [[ -z "$use_dns" ]]; then
+		if [[ "$ctx" == *coralogixDemo* ]]; then
+			use_dns=1
+		else
+			use_dns=0
+		fi
+	fi
+	if [[ "$use_dns" == "1" ]]; then
+		echo "==> Permanent chat DNS URLs enabled (context=${ctx})"
+		kubectl -n "$NAMESPACE" set env cronjob/frontend-public-url-logger \
+			PUBLIC_URL_TEAM_A=https://us2.onlineboutique-dev.net/ \
+			PUBLIC_URL_TEAM_B=https://eu1.onlineboutique-dev.net/
+	else
+		echo "==> Permanent chat DNS URLs skipped (context=${ctx}); logger uses LoadBalancer http:// URLs"
+		kubectl -n "$NAMESPACE" set env cronjob/frontend-public-url-logger \
+			PUBLIC_URL_TEAM_A- PUBLIC_URL_TEAM_B- 2>/dev/null || true
+	fi
+}
+apply_permanent_chat_dns_urls
+
 echo "==> Rollout otel-collector-chatbot (Secret / ConfigMap)"
 kubectl rollout restart deployment/otel-collector-chatbot -n "$NAMESPACE"
 kubectl rollout status deployment/otel-collector-chatbot -n "$NAMESPACE" --timeout=300s
@@ -32,6 +60,8 @@ usage() {
 	echo "  ENV: REGISTRY NAMESPACE PLATFORM BUILDX_BUILDER (auto: desktop-linux if present, else default)"
 	echo "       SKIP_EKS_PUBLIC_URL_LOG=1 — skip NLB hostname poll and .logs/eks-frontend-public-urls.log append"
 	echo "       SKIP_AI_CENTER_POLICY_SYNC=1 — skip AI Center evaluation/policy sync"
+	echo "       USE_PERMANENT_CHAT_DNS=1|0 — force permanent us2/eu1.onlineboutique-dev.net logger URLs"
+	echo "         (default: on only when kubectl context contains coralogixDemo)"
 	echo "       CORALOGIX_AI_CENTER_API_KEY_TEAM_A / _TEAM_B — Personal API keys for policy sync"
 	echo "       CX_PROFILE_TEAM_A / CX_PROFILE_TEAM_B — alternate cx profile names for policy sync"
 	exit "${1:-0}"

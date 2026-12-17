@@ -57,8 +57,19 @@ data:
         return h or None
 
 
+    # Optional permanent HTTPS names (CloudFront). Only set on the default coralogixDemo
+    # deploy via scripts/deploy-eks-ai-agent-sim.sh — other clusters leave these unset and
+    # publish raw LoadBalancer http:// URLs.
+    PUBLIC_URL_TEAM_A = os.environ.get("PUBLIC_URL_TEAM_A", "").strip()
+    PUBLIC_URL_TEAM_B = os.environ.get("PUBLIC_URL_TEAM_B", "").strip()
+
+
     def log_line(team: str, svc: str, host: str | None) -> str:
         ts = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        if team == "A" and PUBLIC_URL_TEAM_A:
+            return f"{ts} frontend-public-url-logger team={team} url= {PUBLIC_URL_TEAM_A}"
+        if team == "B" and PUBLIC_URL_TEAM_B:
+            return f"{ts} frontend-public-url-logger team={team} url= {PUBLIC_URL_TEAM_B}"
         if host:
             return f"{ts} frontend-public-url-logger team={team} url= http://{host}/"
         return f"{ts} frontend-public-url-logger team={team} url= (pending — no hostname/ip on Service/{svc} yet)"
@@ -217,6 +228,8 @@ spec:
                   value: "34318"
                 - name: OTEL_OTLP_HTTP_PORT_TEAM_B
                   value: "34328"
+                # PUBLIC_URL_TEAM_A / PUBLIC_URL_TEAM_B are NOT set here.
+                # deploy-eks-ai-agent-sim.sh sets them only on coralogixDemo (permanent DNS).
               command:
                 - /usr/local/bin/python3
                 - /scripts/send_public_urls.py

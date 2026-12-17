@@ -1,0 +1,39 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: otel-collector-chatbot
+  namespace: ai-agent-sim
+spec:
+  template:
+    spec:
+      containers:
+        - name: otelcol
+          env:
+            - name: CORALOGIX_INGRESS_ENDPOINT_TEAM_A
+              value: "18.98.18.193:443"
+            - name: CORALOGIX_INGRESS_TLS_SERVER_NAME_TEAM_A
+              value: ingress.us2.coralogix.com
+            - name: CORALOGIX_INGRESS_ENDPOINT_TEAM_B
+              value: "18.98.18.193:443"
+            - name: CORALOGIX_INGRESS_TLS_SERVER_NAME_TEAM_B
+              value: ingress.us2.coralogix.com
+            - name: CORALOGIX_DOMAIN_TEAM_A
+              value: us2.coralogix.com
+            - name: CORALOGIX_DOMAIN_TEAM_B
+              value: us2.coralogix.com
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: otel-infra-agent
+  namespace: ai-agent-sim
+spec:
+  template:
+    spec:
+      containers:
+        - name: otelcol
+          env:
+            - name: CORALOGIX_DOMAIN_TEAM_A
+              value: us2.coralogix.com
+            - name: CORALOGIX_DOMAIN_TEAM_B
+              value: us2.coralogix.com

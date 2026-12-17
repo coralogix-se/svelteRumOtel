@@ -1,0 +1,14 @@
+# Skip eBPF profiler on the small NvidaAITest nodegroup.
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: otel-ebpf-profiler
+  namespace: ai-agent-sim
+$patch: delete
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: otel-ebpf-profiler
+  namespace: ai-agent-sim
+$patch: delete

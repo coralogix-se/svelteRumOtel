@@ -1,0 +1,23 @@
+# NvidaAITest — single US2 chatbot (no Team B / EU1 stack).
+# Usage:
+#   kubectl config use-context NvidaAITest
+#   kubectl apply -k deploy/k8s/nvidaaitest/
+#   # remove leftover dual-stack Team B if it was applied earlier:
+#   kubectl -n ai-agent-sim delete deploy,svc -l 'app in (chat-frontend-team-b,chat-backend-team-b)' --ignore-not-found
+#
+# Or: npm run deploy:eks:nvidaaitest
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: ai-agent-sim
+
+resources:
+  - ../ai-agent-sim
+
+patches:
+  - path: remove-team-b.yaml
+  - path: rum-harness-single.yaml
+  - path: url-logger-us2-only.yaml
+  - path: collector-us2.yaml
+  - path: remove-ebpf.yaml
+  - path: ingress-us2-only.yaml

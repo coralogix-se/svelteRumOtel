@@ -40,3 +40,4 @@ vite.config.ts.timestamp-*
 backend/.venv
 __pycache__
 *.pyc
+deploy/k8s/nvidaaitest/secret-generator.env

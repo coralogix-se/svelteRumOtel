@@ -1,0 +1,28 @@
+# Drop Team B (EU1-labeled) chat stack from this cluster.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: chat-backend-team-b
+  namespace: ai-agent-sim
+$patch: delete
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: chat-backend-team-b
+  namespace: ai-agent-sim
+$patch: delete
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: chat-frontend-team-b
+  namespace: ai-agent-sim
+$patch: delete
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: chat-frontend-team-b
+  namespace: ai-agent-sim
+$patch: delete

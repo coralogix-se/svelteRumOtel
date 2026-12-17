@@ -1,0 +1,18 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: rum-harness-dual
+  namespace: ai-agent-sim
+spec:
+  template:
+    spec:
+      containers:
+        - name: harness
+          env:
+            # Single US2 stack only — clear Team B so the loop runs rum-harness.mjs once.
+            - name: BASE_URL_TEAM_A
+              value: http://chat-frontend-team-a.ai-agent-sim.svc.cluster.local
+            - name: BASE_URL_TEAM_B
+              value: ""
+            - name: BASE_URL
+              value: http://chat-frontend-team-a.ai-agent-sim.svc.cluster.local

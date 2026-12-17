@@ -1,0 +1,31 @@
+# Example ingress — keep Team A only (NLBs are the real public entrypoints).
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: svelte-chatbot
+  namespace: ai-agent-sim
+  labels:
+    app: svelte-chatbot
+  annotations:
+    # alb.ingress.kubernetes.io/scheme: internet-facing
+    # alb.ingress.kubernetes.io/target-type: ip
+spec:
+  ingressClassName: alb
+  rules:
+    - host: chat-team-a.example.com
+      http:
+        paths:
+          - path: /api
+            pathType: Prefix
+            backend:
+              service:
+                name: chat-backend-team-a
+                port:
+                  number: 8000
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: chat-frontend-team-a
+                port:
+                  number: 3000
